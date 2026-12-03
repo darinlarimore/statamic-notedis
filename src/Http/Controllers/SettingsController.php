@@ -103,6 +103,22 @@ class SettingsController extends CpController
     }
 
     /**
+     * The local copy carries a content hash so an addon update is not masked
+     * by a browser or CDN still holding the previous widget.
+     */
+    public static function widgetScriptUrl(string $source): string
+    {
+        if ($source === 'cdn') {
+            return 'https://notedis.com/js/widget.js';
+        }
+
+        $published = public_path('vendor/notedis/js/widget.js');
+        $url = asset('vendor/notedis/js/widget.js');
+
+        return is_file($published) ? $url.'?v='.substr(md5_file($published), 0, 12) : $url;
+    }
+
+    /**
      * The fallbacks config/notedis.php passes to env(), so a value that differs
      * from its fallback can only have come from the environment.
      *

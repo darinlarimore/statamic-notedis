@@ -47,12 +47,7 @@ class Notedis extends Tags
         $configJson = json_encode($config);
         $widgetSource = $this->params->get('source', SettingsController::getSettingValue('widget_source', 'local'));
 
-        if ($widgetSource === 'cdn') {
-            $scriptSrc = 'https://cdn.notedis.com/widget.js';
-        } else {
-            // Use local bundled version
-            $scriptSrc = asset('vendor/notedis/js/widget.js');
-        }
+        $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);
 
         return <<<HTML
 <script>
@@ -133,11 +128,7 @@ HTML;
     {
         $widgetSource = $this->params->get('source', SettingsController::getSettingValue('widget_source', 'local'));
 
-        if ($widgetSource === 'cdn') {
-            $scriptSrc = 'https://cdn.notedis.com/widget.js';
-        } else {
-            $scriptSrc = asset('vendor/notedis/js/widget.js');
-        }
+        $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);
 
         return "<script src=\"{$scriptSrc}\"></script>";
     }

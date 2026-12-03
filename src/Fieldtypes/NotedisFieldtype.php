@@ -81,11 +81,7 @@ class NotedisFieldtype extends Fieldtype
         $configJson = json_encode($config);
         $widgetSource = SettingsController::getSettingValue('widget_source', 'local');
 
-        if ($widgetSource === 'cdn') {
-            $scriptSrc = 'https://cdn.notedis.com/widget.js';
-        } else {
-            $scriptSrc = asset('vendor/notedis/js/widget.js');
-        }
+        $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);
 
         return <<<HTML
 <script>

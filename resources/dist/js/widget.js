@@ -11,8 +11,33 @@
         siteKey: window.notedisConfig.siteKey,
         apiUrl: window.notedisConfig.apiUrl || 'https://notedis.com',
         position: window.notedisConfig.position || 'bottom-right',
-        color: window.notedisConfig.color || '#3B82F6' // Updated to primary blue
+        color: window.notedisConfig.color || '#3B82F6', // Updated to primary blue
+        debug: window.notedisConfig.debug === true
     };
+
+    // Customers pick the accent colour, so choose dark or white text on it by its brightness.
+    function readableInkOn(color) {
+        const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(color).trim());
+
+        if (!hex) {
+            return '#ffffff';
+        }
+
+        const digits = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1];
+        const [red, green, blue] = [0, 2, 4].map((offset) => parseInt(digits.slice(offset, offset + 2), 16));
+
+        return (red * 299 + green * 587 + blue * 114) / 1000 > 150 ? '#111827' : '#ffffff';
+    }
+
+    /**
+     * This script runs on customers' sites, so it stays out of their console
+     * unless they set `debug: true` in notedisConfig.
+     */
+    function debugLog(...messages) {
+        if (config.debug) {
+            console.log('Notedis:', ...messages);
+        }
+    }
 
     // Mobile detection function
     function isMobileDevice() {
@@ -73,7 +98,7 @@
                 }
             };
         } catch (error) {
-            console.log('UAParser failed, falling back to basic user agent:', error.message);
+            debugLog('UAParser failed, falling back to basic user agent:', error.message);
             // Fallback to basic user agent
             return {
                 userAgent: navigator.userAgent
@@ -91,6 +116,7 @@
     let overlay = null;
     let screenshotMode = false;
     let screenshotData = null;
+    let captureMethod = null; // 'page' or 'screen', whichever produced the current screenshot
     let annotationCanvas = null;
     let annotationHistory = [];
     let uploadedFile = null;
@@ -169,8 +195,8 @@
         const form = document.getElementById('notedis-form'); // Fixed: correct form ID
         const errorEl = document.getElementById('notedis-error'); // Fixed: correct error ID
 
-        console.log('Form element:', form);
-        console.log('Error element:', errorEl);
+        debugLog('Form element:', form);
+        debugLog('Error element:', errorEl);
 
         if (!form || !errorEl) {
             console.error('Missing required elements for error display');
@@ -390,6 +416,407 @@
             userAgent: browserInfo.userAgent || navigator.userAgent
         };
 
+        // Pin form field colors so dark-themed host styles (including !important and ::placeholder rules) can't leak in
+        if (!document.getElementById('notedis-form-styles')) {
+            const style = document.createElement('style');
+            style.id = 'notedis-form-styles';
+            style.textContent = `
+                #notedis-overlay input[type="text"],
+                #notedis-overlay input[type="email"],
+                #notedis-overlay textarea {
+                    background: white !important;
+                    color: #111827 !important;
+                    -webkit-text-fill-color: #111827 !important;
+                    caret-color: #111827 !important;
+                }
+                #notedis-overlay input::placeholder,
+                #notedis-overlay textarea::placeholder {
+                    color: #9ca3af !important;
+                    -webkit-text-fill-color: #9ca3af !important;
+                    opacity: 1 !important;
+                }
+                #notedis-overlay {
+                    --ntd-ink: #111827;
+                    --ntd-muted: #6b7280;
+                    --ntd-line: #d5d9e0;
+                    --ntd-soft: #f4f5f7;
+                }
+                #notedis-overlay *,
+                #notedis-overlay *::before,
+                #notedis-overlay *::after {
+                    box-sizing: border-box;
+                }
+                #notedis-overlay .ntd-card {
+                    position: relative;
+                    display: flex;
+                    flex-direction: column;
+                    width: min(92vw, 460px);
+                    max-height: 90vh;
+                    overflow: hidden;
+                    background: #fff;
+                    color: var(--ntd-ink);
+                    color-scheme: light;
+                    border-radius: 16px;
+                    box-shadow: 0 24px 64px -16px rgba(17, 24, 39, 0.4), 0 0 0 1px rgba(17, 24, 39, 0.06);
+                    font-size: 15px;
+                    line-height: 1.45;
+                    text-align: left;
+                    animation: ntd-rise 0.18s ease-out;
+                }
+                @keyframes ntd-rise {
+                    from { opacity: 0; transform: translateY(8px); }
+                    to { opacity: 1; transform: none; }
+                }
+                #notedis-overlay .ntd-head {
+                    display: flex;
+                    align-items: flex-start;
+                    justify-content: space-between;
+                    gap: 16px;
+                    padding: 20px 16px 0 24px;
+                }
+                #notedis-overlay .ntd-title {
+                    margin: 0;
+                    padding: 0;
+                    color: var(--ntd-ink);
+                    font-size: 18px;
+                    font-weight: 650;
+                    line-height: 1.3;
+                    letter-spacing: -0.01em;
+                }
+                #notedis-overlay .ntd-sub {
+                    margin: 2px 0 0;
+                    padding: 0;
+                    color: var(--ntd-muted);
+                    font-size: 14px;
+                }
+                #notedis-overlay .ntd-close {
+                    flex: none;
+                    display: grid;
+                    place-items: center;
+                    width: 32px;
+                    height: 32px;
+                    margin: 0;
+                    padding: 0;
+                    border: 0;
+                    border-radius: 8px;
+                    background: transparent;
+                    color: var(--ntd-muted);
+                    cursor: pointer;
+                }
+                #notedis-overlay .ntd-close:hover {
+                    background: var(--ntd-soft);
+                    color: var(--ntd-ink);
+                }
+                #notedis-overlay .ntd-body {
+                    padding: 20px 24px 24px;
+                    overflow-y: auto;
+                }
+                #notedis-overlay .ntd-field {
+                    margin: 0 0 16px;
+                }
+                #notedis-overlay .ntd-label {
+                    display: block;
+                    margin: 0 0 6px;
+                    padding: 0;
+                    color: var(--ntd-ink);
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                #notedis-overlay .ntd-hint {
+                    color: var(--ntd-muted);
+                    font-weight: 400;
+                }
+                #notedis-overlay .ntd-input {
+                    display: block;
+                    width: 100%;
+                    margin: 0;
+                    padding: 10px 12px;
+                    border: 1px solid var(--ntd-line);
+                    border-radius: 10px;
+                    outline: none;
+                    box-shadow: none;
+                    font: inherit;
+                    font-size: 15px;
+                    line-height: 1.5;
+                    transition: border-color 0.15s, box-shadow 0.15s;
+                }
+                #notedis-overlay .ntd-input:focus {
+                    border-color: var(--ntd-accent);
+                    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ntd-accent) 22%, transparent);
+                }
+                #notedis-overlay textarea.ntd-input {
+                    min-height: 104px;
+                    padding-bottom: 24px;
+                    resize: vertical;
+                }
+                #notedis-overlay .ntd-counter {
+                    position: absolute;
+                    right: 12px;
+                    bottom: 8px;
+                    color: #9ca3af;
+                    font-size: 11px;
+                    pointer-events: none;
+                }
+                #notedis-overlay .ntd-capture {
+                    position: relative;
+                    display: flex;
+                    gap: 8px;
+                    padding: 16px;
+                    border-radius: 12px;
+                    background: var(--ntd-soft);
+                }
+                #notedis-overlay .ntd-corner {
+                    position: absolute;
+                    width: 14px;
+                    height: 14px;
+                    border: 0 solid var(--ntd-accent);
+                    pointer-events: none;
+                }
+                #notedis-overlay .ntd-corner-tl { top: 6px; left: 6px; border-top-width: 2px; border-left-width: 2px; border-top-left-radius: 6px; }
+                #notedis-overlay .ntd-corner-tr { top: 6px; right: 6px; border-top-width: 2px; border-right-width: 2px; border-top-right-radius: 6px; }
+                #notedis-overlay .ntd-corner-bl { bottom: 6px; left: 6px; border-bottom-width: 2px; border-left-width: 2px; border-bottom-left-radius: 6px; }
+                #notedis-overlay .ntd-corner-br { bottom: 6px; right: 6px; border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 6px; }
+                #notedis-overlay .ntd-btn {
+                    flex: 1;
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 8px;
+                    min-height: 44px;
+                    margin: 0;
+                    padding: 0 16px;
+                    border: 1px solid var(--ntd-line);
+                    border-radius: 10px;
+                    background: #fff;
+                    color: var(--ntd-ink);
+                    font: inherit;
+                    font-size: 14px;
+                    font-weight: 600;
+                    line-height: 1;
+                    text-transform: none;
+                    letter-spacing: normal;
+                    cursor: pointer;
+                    transition: background 0.15s, border-color 0.15s, filter 0.15s;
+                }
+                #notedis-overlay .ntd-btn:hover {
+                    border-color: #b6bcc7;
+                    background: #fafbfc;
+                }
+                #notedis-overlay .ntd-btn:disabled {
+                    opacity: 0.6;
+                    cursor: default;
+                }
+                #notedis-overlay .ntd-btn-primary {
+                    border-color: transparent;
+                    background: var(--ntd-accent);
+                    color: var(--ntd-accent-ink);
+                }
+                #notedis-overlay .ntd-btn-primary:hover {
+                    border-color: transparent;
+                    background: var(--ntd-accent);
+                    filter: brightness(0.93);
+                }
+                #notedis-overlay .ntd-btn-quiet {
+                    flex: none;
+                    border-color: transparent;
+                    background: transparent;
+                    color: var(--ntd-muted);
+                }
+                #notedis-overlay .ntd-btn-quiet:hover {
+                    border-color: transparent;
+                    background: var(--ntd-soft);
+                    color: var(--ntd-ink);
+                }
+                #notedis-overlay .ntd-btn:focus-visible,
+                #notedis-overlay .ntd-close:focus-visible,
+                #notedis-overlay .ntd-link:focus-visible,
+                #notedis-overlay .ntd-more > summary:focus-visible,
+                #notedis-overlay .ntd-seg input:focus-visible + span {
+                    outline: 2px solid var(--ntd-accent);
+                    outline-offset: 2px;
+                }
+                #notedis-overlay .ntd-note {
+                    margin: 10px 0 6px;
+                    color: var(--ntd-muted);
+                    font-size: 13px;
+                }
+                #notedis-overlay .ntd-thumb {
+                    width: 100%;
+                    aspect-ratio: 16 / 9;
+                    border: 1px solid var(--ntd-line);
+                    border-radius: 10px;
+                    background-color: var(--ntd-soft);
+                    background-size: cover;
+                    background-position: center top;
+                    cursor: pointer;
+                }
+                #notedis-overlay .ntd-file {
+                    display: flex;
+                    align-items: center;
+                    gap: 12px;
+                    margin-top: 10px;
+                    padding: 10px 12px;
+                    border: 1px solid var(--ntd-line);
+                    border-radius: 10px;
+                }
+                #notedis-overlay .ntd-file-name {
+                    color: var(--ntd-ink);
+                    font-size: 13px;
+                    font-weight: 600;
+                    word-break: break-all;
+                }
+                #notedis-overlay .ntd-file-size {
+                    color: var(--ntd-muted);
+                    font-size: 12px;
+                }
+                #notedis-overlay .ntd-link {
+                    margin: 0 0 0 8px;
+                    padding: 0;
+                    border: 0;
+                    background: none;
+                    color: var(--ntd-ink);
+                    font: inherit;
+                    font-size: 14px;
+                    font-weight: 600;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    cursor: pointer;
+                }
+                #notedis-overlay .ntd-remembered {
+                    margin: 0 0 16px;
+                    color: var(--ntd-muted);
+                    font-size: 14px;
+                }
+                #notedis-overlay .ntd-remembered strong {
+                    color: var(--ntd-ink);
+                    font-weight: 600;
+                }
+                #notedis-overlay .ntd-more {
+                    margin: 0 0 4px;
+                }
+                #notedis-overlay .ntd-more > summary {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    border-radius: 6px;
+                    color: var(--ntd-ink);
+                    font-size: 14px;
+                    font-weight: 600;
+                    list-style: none;
+                    cursor: pointer;
+                }
+                #notedis-overlay .ntd-more > summary::-webkit-details-marker {
+                    display: none;
+                }
+                #notedis-overlay .ntd-more > summary svg {
+                    transition: transform 0.15s;
+                }
+                #notedis-overlay .ntd-more[open] > summary svg {
+                    transform: rotate(90deg);
+                }
+                #notedis-overlay .ntd-more-body {
+                    padding-top: 16px;
+                }
+                #notedis-overlay .ntd-seg {
+                    display: grid;
+                    grid-auto-flow: column;
+                    grid-auto-columns: 1fr;
+                    gap: 4px;
+                    padding: 4px;
+                    border-radius: 10px;
+                    background: var(--ntd-soft);
+                }
+                #notedis-overlay .ntd-seg label {
+                    position: relative;
+                    margin: 0;
+                    cursor: pointer;
+                }
+                #notedis-overlay .ntd-seg input {
+                    position: absolute;
+                    width: 1px;
+                    height: 1px;
+                    margin: 0;
+                    opacity: 0;
+                }
+                #notedis-overlay .ntd-seg span {
+                    display: block;
+                    padding: 8px 4px;
+                    border-radius: 7px;
+                    color: var(--ntd-muted);
+                    font-size: 13px;
+                    font-weight: 500;
+                    text-align: center;
+                    transition: background 0.15s, color 0.15s;
+                }
+                #notedis-overlay .ntd-seg span:hover {
+                    color: var(--ntd-ink);
+                }
+                #notedis-overlay .ntd-seg input:checked + span {
+                    background: #fff;
+                    box-shadow: 0 1px 2px rgba(17, 24, 39, 0.14);
+                    color: var(--ntd-ink);
+                    font-weight: 600;
+                }
+                #notedis-overlay .ntd-actions {
+                    display: flex;
+                    justify-content: flex-end;
+                    gap: 8px;
+                    margin-top: 20px;
+                }
+                #notedis-overlay .ntd-actions .ntd-btn {
+                    flex: none;
+                    padding: 0 20px;
+                }
+                #notedis-overlay .ntd-status {
+                    padding: 32px 0;
+                    font-weight: 600;
+                    text-align: center;
+                }
+                #notedis-overlay .ntd-drop {
+                    position: absolute;
+                    inset: 0;
+                    z-index: 1000;
+                    align-items: center;
+                    justify-content: center;
+                    border-radius: 16px;
+                    background: color-mix(in srgb, var(--ntd-accent) 94%, transparent);
+                    color: var(--ntd-accent-ink);
+                    font-size: 18px;
+                    font-weight: 600;
+                    text-align: center;
+                    pointer-events: none;
+                }
+                @media (max-width: 520px) {
+                    #notedis-overlay {
+                        align-items: flex-end !important;
+                    }
+                    body:has(#notedis-overlay) #notedis-button {
+                        visibility: hidden;
+                    }
+                    #notedis-overlay .ntd-card {
+                        width: 100%;
+                        max-height: 92vh;
+                        border-radius: 16px 16px 0 0;
+                    }
+                    #notedis-overlay .ntd-actions .ntd-btn-primary {
+                        flex: 1;
+                    }
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    #notedis-overlay .ntd-card {
+                        animation: none;
+                    }
+                    #notedis-overlay .ntd-more > summary svg,
+                    #notedis-overlay .ntd-input,
+                    #notedis-overlay .ntd-btn,
+                    #notedis-overlay .ntd-seg span {
+                        transition: none;
+                    }
+                }
+            `;
+            document.head.appendChild(style);
+        }
+
         // Create overlay
         overlay = document.createElement('div');
         overlay.id = 'notedis-overlay';
@@ -407,384 +834,142 @@
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         `;
 
+        overlay.style.setProperty('--ntd-accent', config.color);
+        overlay.style.setProperty('--ntd-accent-ink', readableInkOn(config.color));
+
         overlay.innerHTML = `
-            <div class="notedis-modal-content" style="
-                background: white;
-                border-radius: 16px;
-                padding: 0;
-                max-width: 500px;
-                width: 90%;
-                max-height: 90vh;
-                overflow: hidden;
-                position: relative;
-                box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-                border: 1px solid rgba(0, 0, 0, 0.05);
-                transition: transform 0.2s ease, opacity 0.2s ease;
-            ">
-                <!-- Drag Overlay -->
-                <div id="notedis-drag-overlay" style="
-                    position: absolute;
-                    inset: 0;
-                    background: rgba(59, 130, 246, 0.95);
-                    display: none;
-                    align-items: center;
-                    justify-content: center;
-                    z-index: 1000;
-                    border-radius: 16px;
-                    pointer-events: none;
-                ">
-                    <div style="text-align: center; color: white; padding: 32px;">
-                        <div style="font-size: 48px; margin-bottom: 16px;">🖼️</div>
-                        <div style="font-size: 20px; font-weight: 600; margin-bottom: 8px;">Drop your image here</div>
-                        <div style="font-size: 14px; opacity: 0.9; margin-bottom: 12px;">Maximum file size: 25MB</div>
-                        <div style="font-size: 13px; opacity: 0.8;">Supported: PNG, JPG, GIF, WebP</div>
+            <div class="notedis-modal-content ntd-card" role="dialog" aria-modal="true" aria-labelledby="notedis-title">
+                <div id="notedis-drag-overlay" class="ntd-drop" style="display: none;">
+                    <div>
+                        <div>Drop your image here</div>
+                        <div style="margin-top: 6px; font-size: 13px; font-weight: 400; opacity: 0.9;">PNG, JPG, GIF or WebP, up to 25 MB</div>
                     </div>
                 </div>
 
-                <!-- Header with gradient -->
-                <div style="
-                    background: linear-gradient(to right, #f9fafb, rgba(59, 130, 246, 0.05), #f9fafb);
-                    padding: 20px 24px;
-                    border-bottom: 1px solid #e5e7eb;
-                    position: relative;
-                ">
-                    <h3 style="margin: 0; color: #111827; font-size: 20px; font-weight: 600;">Send us your feedback</h3>
-                    <p style="margin: 4px 0 0 0; color: #6b7280; font-size: 14px;">
-                        We'd love to hear from you! Share your thoughts below.
-                    </p>
-                    <button id="notedis-close" style="
-                        background: white;
-                        border: 1px solid #e5e7eb;
-                        font-size: 24px;
-                        cursor: pointer;
-                        color: #6b7280;
-                        padding: 0;
-                        position: absolute;
-                        top: 16px;
-                        right: 16px;
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 8px;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        transition: all 0.2s;
-                        line-height: 1;
-                        font-family: Arial, sans-serif;
-                    " onmouseover="this.style.backgroundColor='#f3f4f6'" onmouseout="this.style.backgroundColor='white'">&times;</button>
+                <div class="ntd-head">
+                    <div>
+                        <h3 id="notedis-title" class="ntd-title">Send feedback</h3>
+                        <p class="ntd-sub">Show us what you're seeing and tell us what's wrong.</p>
+                    </div>
+                    <button type="button" id="notedis-close" class="ntd-close" aria-label="Close">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                    </button>
                 </div>
 
-                <!-- Form content -->
-                <div style="padding: 24px; overflow-y: auto; max-height: calc(90vh - 100px);">
+                <div class="ntd-body">
 
                 <form id="notedis-form">
-                    <!-- Category Selection with visual cards -->
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; margin-bottom: 10px; color: #111827; font-weight: 500; font-size: 14px;">What type of feedback?</label>
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px;">
-                            <label style="cursor: pointer;">
-                                <input type="radio" name="category" value="bug" required checked style="display: none;">
-                                <div class="category-option" style="
-                                    padding: 12px 8px;
-                                    border: 2px solid #3b82f6;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: #eff6ff;
-                                " onmouseover="this.style.borderColor='#3b82f6'; this.style.backgroundColor='#eff6ff'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    <div style="font-size: 24px; margin-bottom: 4px;">🐛</div>
-                                    <div style="font-size: 12px; color: #6b7280;">Bug</div>
-                                </div>
-                            </label>
-                            <label style="cursor: pointer;">
-                                <input type="radio" name="category" value="feature" required style="display: none;">
-                                <div class="category-option" style="
-                                    padding: 12px 8px;
-                                    border: 2px solid #e5e7eb;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: white;
-                                " onmouseover="this.style.borderColor='#3b82f6'; this.style.backgroundColor='#eff6ff'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    <div style="font-size: 24px; margin-bottom: 4px;">✨</div>
-                                    <div style="font-size: 12px; color: #6b7280;">Feature</div>
-                                </div>
-                            </label>
-                            <label style="cursor: pointer;">
-                                <input type="radio" name="category" value="improvement" required style="display: none;">
-                                <div class="category-option" style="
-                                    padding: 12px 8px;
-                                    border: 2px solid #e5e7eb;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: white;
-                                " onmouseover="this.style.borderColor='#3b82f6'; this.style.backgroundColor='#eff6ff'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    <div style="font-size: 24px; margin-bottom: 4px;">🔧</div>
-                                    <div style="font-size: 12px; color: #6b7280;">Improve</div>
-                                </div>
-                            </label>
-                            <label style="cursor: pointer;">
-                                <input type="radio" name="category" value="question" required style="display: none;">
-                                <div class="category-option" style="
-                                    padding: 12px 8px;
-                                    border: 2px solid #e5e7eb;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: white;
-                                " onmouseover="this.style.borderColor='#3b82f6'; this.style.backgroundColor='#eff6ff'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    <div style="font-size: 24px; margin-bottom: 4px;">❓</div>
-                                    <div style="font-size: 12px; color: #6b7280;">Question</div>
-                                </div>
-                            </label>
-                        </div>
-                    </div>
+                    <div class="ntd-field">
+                        <span class="ntd-label">Screenshot <span class="ntd-hint">optional, up to 25 MB</span></span>
 
-                    <!-- Priority Selection -->
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; margin-bottom: 10px; color: #111827; font-weight: 500; font-size: 14px;">How urgent is this?</label>
-                        <div style="display: flex; gap: 8px;">
-                            <label style="cursor: pointer; flex: 1;">
-                                <input type="radio" name="priority" value="low" required checked style="display: none;">
-                                <div style="
-                                    padding: 8px;
-                                    border: 2px solid #10b981;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: #f0fdf4;
-                                    font-size: 13px;
-                                    color: #6b7280;
-                                " onmouseover="this.style.borderColor='#10b981'; this.style.backgroundColor='#f0fdf4'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    Low
-                                </div>
-                            </label>
-                            <label style="cursor: pointer; flex: 1;">
-                                <input type="radio" name="priority" value="medium" required style="display: none;">
-                                <div style="
-                                    padding: 8px;
-                                    border: 2px solid #e5e7eb;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: white;
-                                    font-size: 13px;
-                                    color: #111827;
-                                    font-weight: 500;
-                                ">
-                                    Medium
-                                </div>
-                            </label>
-                            <label style="cursor: pointer; flex: 1;">
-                                <input type="radio" name="priority" value="high" required style="display: none;">
-                                <div style="
-                                    padding: 8px;
-                                    border: 2px solid #e5e7eb;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: white;
-                                    font-size: 13px;
-                                    color: #6b7280;
-                                " onmouseover="this.style.borderColor='#f59e0b'; this.style.backgroundColor='#fef3c7'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    High
-                                </div>
-                            </label>
-                            <label style="cursor: pointer; flex: 1;">
-                                <input type="radio" name="priority" value="urgent" required style="display: none;">
-                                <div style="
-                                    padding: 8px;
-                                    border: 2px solid #e5e7eb;
-                                    border-radius: 8px;
-                                    text-align: center;
-                                    transition: all 0.2s;
-                                    background: white;
-                                    font-size: 13px;
-                                    color: #6b7280;
-                                " onmouseover="this.style.borderColor='#ef4444'; this.style.backgroundColor='#fee2e2'" onmouseout="if(!this.parentElement.querySelector('input').checked){this.style.borderColor='#e5e7eb'; this.style.backgroundColor='white'}">
-                                    Urgent
-                                </div>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Title Field -->
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; margin-bottom: 8px; color: #111827; font-weight: 500; font-size: 14px;">
-                            Title <span style="color: #ef4444;">*</span>
-                        </label>
-                        <input type="text" name="title" required placeholder="Brief description of your feedback" minlength="3" maxlength="255" style="
-                            width: 100%;
-                            padding: 12px;
-                            border: 2px solid #e5e7eb;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            transition: all 0.2s;
-                            box-sizing: border-box;
-                        " onfocus="this.style.borderColor='#3b82f6'; this.style.boxShadow='0 0 0 3px rgba(59, 130, 246, 0.1)'" onblur="this.style.borderColor='#e5e7eb'; this.style.boxShadow='none'">
-                    </div>
-
-                    <!-- Message Field -->
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; margin-bottom: 8px; color: #111827; font-weight: 500; font-size: 14px;">
-                            Tell us more... <span style="color: #ef4444;">*</span>
-                        </label>
-                        <div style="position: relative;">
-                            <textarea name="message" required placeholder="Describe your feedback in detail..." style="
-                                width: 100%;
-                                min-height: 120px;
-                                padding: 12px;
-                                border: 2px solid #e5e7eb;
-                                border-radius: 8px;
-                                font-size: 14px;
-                                resize: vertical;
-                                font-family: inherit;
-                                transition: all 0.2s;
-                                line-height: 1.5;
-                                box-sizing: border-box;
-                            " onfocus="this.style.borderColor='#3b82f6'; this.style.boxShadow='0 0 0 3px rgba(59, 130, 246, 0.1)'" onblur="this.style.borderColor='#e5e7eb'; this.style.boxShadow='none'"></textarea>
-                            <div style="position: absolute; bottom: 8px; right: 12px; font-size: 11px; color: #9ca3af;">0/500</div>
-                        </div>
-                    </div>
-
-                    <!-- Email Field -->
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; margin-bottom: 8px; color: #111827; font-weight: 500; font-size: 14px;">
-                            Your email <span style="color: #ef4444;">*</span>
-                        </label>
-                        <input type="email" name="email" required placeholder="your@email.com" style="
-                            width: 100%;
-                            padding: 12px;
-                            border: 2px solid #e5e7eb;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            transition: all 0.2s;
-                            box-sizing: border-box;
-                        " onfocus="this.style.borderColor='#3b82f6'; this.style.boxShadow='0 0 0 3px rgba(59, 130, 246, 0.1)'" onblur="this.style.borderColor='#e5e7eb'; this.style.boxShadow='none'">
-                    </div>
-
-                    <div style="margin-bottom: 20px;">
-                        <label style="display: block; margin-bottom: 8px; color: #111827; font-weight: 500; font-size: 14px;">
-                            Screenshot (Optional)
-                        </label>
-                        <p style="font-size: 12px; color: #6b7280; margin-bottom: 8px;">Max file size: 25MB</p>
-
-                        <div style="display: flex; gap: 8px; margin-bottom: 10px;">
-                            ${!isMobileDevice() ? `
-                            <button type="button" id="notedis-take-screenshot" style="
-                                flex: 1;
-                                padding: 8px 16px;
-                                background: #f3f4f6;
-                                color: #374151;
-                                border: 1px solid #d1d5db;
-                                border-radius: 6px;
-                                font-size: 14px;
-                                cursor: pointer;
-                                font-weight: 500;
-                                transition: all 0.2s;
-                            " onmouseover="this.style.backgroundColor='#e5e7eb'" onmouseout="this.style.backgroundColor='#f3f4f6'">📷 Take Screenshot</button>
+                        <div class="ntd-capture">
+                            <span class="ntd-corner ntd-corner-tl"></span>
+                            <span class="ntd-corner ntd-corner-tr"></span>
+                            <span class="ntd-corner ntd-corner-bl"></span>
+                            <span class="ntd-corner ntd-corner-br"></span>
+                            ${!isMobileDevice() || siteCapture === 'page' ? `
+                            <button type="button" id="notedis-take-screenshot" class="ntd-btn">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+                                <span class="ntd-btn-label">Capture this page</span>
+                            </button>
                             ` : ''}
-
-                            <button type="button" id="notedis-upload-file-btn" style="
-                                flex: 1;
-                                padding: 8px 16px;
-                                background: #f3f4f6;
-                                color: #374151;
-                                border: 1px solid #d1d5db;
-                                border-radius: 6px;
-                                font-size: 14px;
-                                cursor: pointer;
-                                font-weight: 500;
-                                transition: all 0.2s;
-                            " onmouseover="this.style.backgroundColor='#e5e7eb'" onmouseout="this.style.backgroundColor='#f3f4f6'">${isMobileDevice() ? '🖼️ Upload Image' : '🖼️ Upload Image'}</button>
+                            <button type="button" id="notedis-upload-file-btn" class="ntd-btn">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>
+                                <span class="ntd-btn-label">Upload image</span>
+                            </button>
                         </div>
 
                         <input type="file" id="notedis-file-input" style="display: none;" accept="image/*">
 
-                        <div id="notedis-screenshot-preview" style="display: none; margin-top: 10px;">
-                            <div style="font-size: 12px; color: #6b7280; margin-bottom: 5px;">Screenshot captured - click to edit annotations</div>
-                            <div id="notedis-screenshot-thumbnail" style="
-                                width: 120px;
-                                height: 80px;
-                                border: 1px solid #d1d5db;
-                                border-radius: 4px;
-                                background-size: cover;
-                                background-position: center;
-                                cursor: pointer;
-                                position: relative;
-                            "></div>
+                        <div id="notedis-screenshot-preview" style="display: none;">
+                            <p class="ntd-note">Screenshot captured. Click it to draw on it.</p>
+                            <div id="notedis-screenshot-thumbnail" class="ntd-thumb"></div>
                         </div>
 
-                        <div id="notedis-file-preview" style="display: none; margin-top: 10px;">
-                            <div style="
-                                display: flex;
-                                align-items: center;
-                                gap: 12px;
-                                padding: 12px;
-                                background: #f9fafb;
-                                border: 1px solid #d1d5db;
-                                border-radius: 6px;
-                            ">
-                                <div style="font-size: 24px;">📄</div>
-                                <div style="flex: 1;">
-                                    <div id="notedis-file-name" style="font-size: 13px; font-weight: 500; color: #111827;"></div>
-                                    <div id="notedis-file-size" style="font-size: 12px; color: #6b7280;"></div>
+                        <div id="notedis-file-preview" style="display: none;">
+                            <div class="ntd-file">
+                                <div style="flex: 1; min-width: 0;">
+                                    <div id="notedis-file-name" class="ntd-file-name"></div>
+                                    <div id="notedis-file-size" class="ntd-file-size"></div>
                                 </div>
-                                <button type="button" id="notedis-remove-file" style="
-                                    padding: 4px 8px;
-                                    background: white;
-                                    border: 1px solid #d1d5db;
-                                    border-radius: 4px;
-                                    font-size: 12px;
-                                    cursor: pointer;
-                                    color: #ef4444;
-                                    font-weight: 500;
-                                " onmouseover="this.style.backgroundColor='#fee2e2'" onmouseout="this.style.backgroundColor='white'">Remove</button>
+                                <button type="button" id="notedis-remove-file" class="ntd-link">Remove</button>
                             </div>
                         </div>
                     </div>
 
-                    <!-- Form Actions -->
-                    <div style="display: flex; gap: 12px; margin-top: 24px;">
-                        <button type="button" id="notedis-cancel" style="
-                            flex: 1;
-                            padding: 12px 20px;
-                            background: white;
-                            color: #6b7280;
-                            border: 2px solid #e5e7eb;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            font-weight: 500;
-                            cursor: pointer;
-                            transition: all 0.2s;
-                        " onmouseover="this.style.backgroundColor='#f9fafb'; this.style.borderColor='#d1d5db'" onmouseout="this.style.backgroundColor='white'; this.style.borderColor='#e5e7eb'">Cancel</button>
-                        <button type="submit" style="
-                            flex: 1;
-                            padding: 12px 20px;
-                            background: linear-gradient(135deg, #3b82f6 0%, #2563EB 100%);
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            font-weight: 600;
-                            cursor: pointer;
-                            transition: all 0.2s;
-                            box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.3);
-                        " onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 10px 15px -3px rgba(59, 130, 246, 0.4)'" onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='0 4px 6px -1px rgba(59, 130, 246, 0.3)'">Send Feedback</button>
+                    <div class="ntd-field">
+                        <label class="ntd-label" for="notedis-message">What's happening?</label>
+                        <div style="position: relative;">
+                            <textarea id="notedis-message" name="message" class="ntd-input" required placeholder="Describe what you see, and what you expected instead."></textarea>
+                            <div id="notedis-char-counter" class="ntd-counter">0/500</div>
+                        </div>
+                    </div>
+
+                    <div id="notedis-email-field" class="ntd-field">
+                        <label class="ntd-label" for="notedis-email">Your email <span class="ntd-hint">so we can reply</span></label>
+                        <input id="notedis-email" type="email" name="email" class="ntd-input" required placeholder="you@example.com">
+                    </div>
+                    <div id="notedis-email-remembered" class="ntd-remembered" style="display: none;">
+                        Sending as <strong id="notedis-email-remembered-address"></strong>
+                        <button type="button" id="notedis-change-email" class="ntd-link">Change</button>
+                    </div>
+
+                    ${siteFields.title || siteFields.category || siteFields.priority ? `
+                    <details id="notedis-more-details" class="ntd-more">
+                        <summary>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                            Add details
+                        </summary>
+                        <div class="ntd-more-body">
+                            ${siteFields.title ? `
+                            <div class="ntd-field">
+                                <label class="ntd-label" for="notedis-title-input">Title</label>
+                                <input id="notedis-title-input" type="text" name="title" class="ntd-input" placeholder="Leave empty to use your first line" minlength="3" maxlength="255">
+                            </div>
+                            ` : ''}
+                            ${siteFields.category ? `
+                            <div class="ntd-field">
+                                <span class="ntd-label">Type</span>
+                                <div class="ntd-seg" role="radiogroup" aria-label="Type">
+                                    <label><input type="radio" name="category" value="bug" required checked><span>Bug</span></label>
+                                    <label><input type="radio" name="category" value="feature" required><span>Feature</span></label>
+                                    <label><input type="radio" name="category" value="improvement" required><span>Improve</span></label>
+                                    <label><input type="radio" name="category" value="question" required><span>Question</span></label>
+                                </div>
+                            </div>
+                            ` : ''}
+                            ${siteFields.priority ? `
+                            <div class="ntd-field">
+                                <span class="ntd-label">Urgency</span>
+                                <div class="ntd-seg" role="radiogroup" aria-label="Urgency">
+                                    <label><input type="radio" name="priority" value="low" required checked><span>Low</span></label>
+                                    <label><input type="radio" name="priority" value="medium" required><span>Medium</span></label>
+                                    <label><input type="radio" name="priority" value="high" required><span>High</span></label>
+                                    <label><input type="radio" name="priority" value="urgent" required><span>Urgent</span></label>
+                                </div>
+                            </div>
+                            ` : ''}
+                        </div>
+                    </details>
+                    ` : ''}
+
+                    <div class="ntd-actions">
+                        <button type="button" id="notedis-cancel" class="ntd-btn ntd-btn-quiet">Cancel</button>
+                        <button type="submit" class="ntd-btn ntd-btn-primary">Send feedback</button>
                     </div>
                 </form>
 
-                <div id="notedis-loading" style="display: none; text-align: center; color: #6b7280;">
-                    Sending feedback...
+                <div id="notedis-loading" class="ntd-status" style="display: none; color: #6b7280;">
+                    Sending feedback…
                 </div>
 
-                <div id="notedis-success" style="display: none; text-align: center; color: #10b981; font-weight: 500;">
-                    Thank you! Your feedback has been sent.
+                <div id="notedis-success" class="ntd-status" style="display: none; color: #047857;">
+                    Feedback sent. Thank you!
                 </div>
 
-                <div id="notedis-error" style="display: none; text-align: center; color: #ef4444; font-weight: 500;">
-                    Sorry, there was an error sending your feedback. Please try again.
+                <div id="notedis-error" class="ntd-status" style="display: none; color: #b91c1c;">
+                    Your feedback could not be sent. Please try again.
+                </div>
                 </div>
             </div>
         `;
@@ -912,64 +1097,12 @@
             showToast(`File uploaded: ${file.name}`, 'success');
         }
 
-        // Handle radio button selection states for category
-        const categoryOptions = overlay.querySelectorAll('input[name="category"]');
-        categoryOptions.forEach(radio => {
-            radio.addEventListener('change', () => {
-                // Reset all options
-                categoryOptions.forEach(r => {
-                    const div = r.parentElement.querySelector('.category-option');
-                    if (r.checked) {
-                        div.style.borderColor = '#3b82f6';
-                        div.style.backgroundColor = '#eff6ff';
-                        div.style.color = '#111827';
-                        div.style.fontWeight = '500';
-                    } else {
-                        div.style.borderColor = '#e5e7eb';
-                        div.style.backgroundColor = 'white';
-                        div.style.color = '#6b7280';
-                        div.style.fontWeight = 'normal';
-                    }
-                });
-            });
-        });
-
-        // Handle radio button selection states for priority
-        const priorityOptions = overlay.querySelectorAll('input[name="priority"]');
-        priorityOptions.forEach(radio => {
-            radio.addEventListener('change', () => {
-                // Reset all options
-                priorityOptions.forEach(r => {
-                    const div = r.nextElementSibling;
-                    if (r.checked) {
-                        if (r.value === 'low') {
-                            div.style.borderColor = '#10b981';
-                            div.style.backgroundColor = '#f0fdf4';
-                        } else if (r.value === 'medium') {
-                            div.style.borderColor = '#3b82f6';
-                            div.style.backgroundColor = '#eff6ff';
-                        } else if (r.value === 'high') {
-                            div.style.borderColor = '#f59e0b';
-                            div.style.backgroundColor = '#fef3c7';
-                        } else if (r.value === 'urgent') {
-                            div.style.borderColor = '#ef4444';
-                            div.style.backgroundColor = '#fee2e2';
-                        }
-                        div.style.color = '#111827';
-                        div.style.fontWeight = '500';
-                    } else {
-                        div.style.borderColor = '#e5e7eb';
-                        div.style.backgroundColor = 'white';
-                        div.style.color = '#6b7280';
-                        div.style.fontWeight = 'normal';
-                    }
-                });
-            });
-        });
+        applyRememberedEmail(overlay);
+        revealInvalidDetails(overlay);
 
         // Handle character counter for message field
         const messageField = overlay.querySelector('textarea[name="message"]');
-        const charCounter = messageField.parentElement.querySelector('div[style*="position: absolute"]');
+        const charCounter = overlay.querySelector('#notedis-char-counter');
         messageField.addEventListener('input', () => {
             const count = messageField.value.length;
             charCounter.textContent = `${count}/500`;
@@ -980,12 +1113,9 @@
             }
         });
 
-        // Focus first input
+        // Start in the message box
         setTimeout(() => {
-            const firstCategory = overlay.querySelector('input[name="category"]');
-            if (firstCategory) {
-                firstCategory.focus();
-            }
+            messageField.focus();
         }, 100);
     }
 
@@ -996,10 +1126,112 @@
         }
         isOpen = false;
         screenshotData = null;
+        captureMethod = null;
+    }
+
+    let captureLibrary = null;
+
+    // The page renderer is a separate file, fetched only when someone on a site
+    // that opted in asks for a screenshot.
+    function loadCaptureLibrary() {
+        if (!captureLibrary) {
+            captureLibrary = new Promise((resolve, reject) => {
+                if (window.modernScreenshot) {
+                    resolve(window.modernScreenshot);
+                    return;
+                }
+
+                const script = document.createElement('script');
+                script.src = `${config.apiUrl}/js/vendor/modern-screenshot.js`;
+                script.onload = () => window.modernScreenshot
+                    ? resolve(window.modernScreenshot)
+                    : reject(new Error('Page capture did not load'));
+                script.onerror = () => reject(new Error('Page capture could not be loaded'));
+                document.head.appendChild(script);
+            }).catch((error) => {
+                captureLibrary = null;
+                throw error;
+            });
+        }
+
+        return captureLibrary;
+    }
+
+    // Draw the visible part of the page from its own HTML and styles, so the
+    // visitor is not shown the browser's screen-sharing prompt.
+    async function capturePage() {
+        const library = await loadCaptureLibrary();
+        const scrollX = window.scrollX;
+        const scrollY = window.scrollY;
+
+        // The copy of the page is shifted up to the scroll position. Fixed elements
+        // would shift with it, so mark them and shift them back in the copy. In the
+        // copy they are placed relative to the body, so the body's own position on
+        // screen is the distance to move them.
+        const bodyBox = document.body.getBoundingClientRect();
+        const fixedElements = [];
+        document.querySelectorAll('body *').forEach((element) => {
+            if (getComputedStyle(element).position === 'fixed') {
+                element.setAttribute('data-notedis-fixed', '');
+                fixedElements.push(element);
+            }
+        });
+
+        try {
+            return await library.domToCanvas(document.documentElement, {
+                width: window.innerWidth,
+                height: window.innerHeight,
+                scale: Math.min(window.devicePixelRatio || 1, 2),
+                backgroundColor: getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)'
+                    ? '#ffffff'
+                    : getComputedStyle(document.body).backgroundColor,
+                timeout: 8000,
+                style: {
+                    transform: `translate(${-scrollX}px, ${-scrollY}px)`,
+                    transformOrigin: 'top left',
+                },
+                filter: (node) => !(node.id && String(node.id).startsWith('notedis')),
+                onCloneNode: (cloned) => {
+                    cloned.querySelectorAll('[data-notedis-fixed]').forEach((element) => {
+                        element.style.transform = `translate(${-bodyBox.left}px, ${-bodyBox.top}px) ${element.style.transform || ''}`;
+                    });
+                },
+            });
+        } finally {
+            fixedElements.forEach((element) => element.removeAttribute('data-notedis-fixed'));
+        }
+    }
+
+    function canShareScreen() {
+        return !isMobileDevice() && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+    }
+
+    // Sites that opted in get the page renderer first. If it fails, desktop
+    // browsers fall back to the screen-sharing prompt.
+    async function captureScreenshot() {
+        if (siteCapture === 'page') {
+            try {
+                const canvas = await capturePage();
+                captureMethod = 'page';
+
+                return canvas;
+            } catch (error) {
+                debugLog('Page capture failed:', error && error.message);
+
+                if (!canShareScreen()) {
+                    throw new Error('We could not capture this page. Please upload a screenshot instead.');
+                }
+            }
+        }
+
+        const canvas = await takeScreenshotSafe();
+        captureMethod = 'screen';
+
+        return canvas;
     }
 
     async function takeScreenshotSafe() {
-        console.log('Starting screenshot capture with native Screen Capture API...');
+        debugLog('Starting screenshot capture with native Screen Capture API...');
 
         // Use native Screen Capture API only
         if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
@@ -1007,7 +1239,7 @@
         }
 
         try {
-            console.log('Requesting screen capture permission...');
+            debugLog('Requesting screen capture permission...');
             const stream = await navigator.mediaDevices.getDisplayMedia({
                 preferCurrentTab: true,
                 selfBrowserSurface: "include",
@@ -1033,7 +1265,7 @@
                     // Stop the stream
                     stream.getTracks().forEach(track => track.stop());
 
-                    console.log('Screenshot captured successfully');
+                    debugLog('Screenshot captured successfully');
                     resolve(canvas);
                 };
 
@@ -1043,7 +1275,7 @@
                 };
             });
         } catch (error) {
-            console.log('Screen Capture API failed:', error.message);
+            debugLog('Screen Capture API failed:', error.message);
 
             // Provide user-friendly error messages
             if (error.name === 'NotAllowedError') {
@@ -1062,7 +1294,7 @@
     async function takeScreenshot() {
         try {
             const takeScreenshotBtn = overlay.querySelector('#notedis-take-screenshot');
-            takeScreenshotBtn.textContent = '📷 Capturing...';
+            takeScreenshotBtn.querySelector('.ntd-btn-label').textContent = 'Capturing…';
             takeScreenshotBtn.disabled = true;
 
             // Always hide the modal completely for clean screenshot
@@ -1071,8 +1303,7 @@
             // Wait for DOM to update and any animations to complete
             await new Promise(resolve => setTimeout(resolve, 300));
 
-            // Use the safe screenshot method that handles OKLCH
-            const canvas = await takeScreenshotSafe();
+            const canvas = await captureScreenshot();
 
             // Show modal again
             overlay.style.display = 'flex';
@@ -1096,7 +1327,7 @@
             preview.style.display = 'block';
 
             // Reset button
-            takeScreenshotBtn.textContent = '📷 Retake Screenshot';
+            takeScreenshotBtn.querySelector('.ntd-btn-label').textContent = 'Retake screenshot';
             takeScreenshotBtn.disabled = false;
 
             // Show success toast
@@ -1117,7 +1348,7 @@
 
             // If user cancelled, just reset button silently
             if (error.name === 'NotAllowedError' || error.message.includes('denied') || error.message.includes('cancelled')) {
-                takeScreenshotBtn.textContent = '📷 Take Screenshot';
+                takeScreenshotBtn.querySelector('.ntd-btn-label').textContent = 'Capture this page';
                 takeScreenshotBtn.disabled = false;
 
                 // Show toast notification at top right
@@ -1132,11 +1363,13 @@
                 errorMessage = 'Screen capture is not supported on this browser. Please upload a screenshot manually.';
             } else if (error.message && error.message.includes('Screen Capture API not supported')) {
                 errorMessage = 'Screen capture is not supported on this device. Please upload a screenshot manually.';
+            } else if (error.message && error.message.includes('could not capture this page')) {
+                errorMessage = error.message;
             }
 
             showToast(errorMessage, 'error');
 
-            takeScreenshotBtn.textContent = '📷 Take Screenshot';
+            takeScreenshotBtn.querySelector('.ntd-btn-label').textContent = 'Capture this page';
             takeScreenshotBtn.disabled = false;
         }
     }
@@ -1149,7 +1382,7 @@
                 return JSON.parse(saved);
             }
         } catch (e) {
-            console.warn('Could not load annotation sizes from localStorage:', e);
+            debugLog('Could not load annotation sizes from localStorage:', e);
         }
         // Return defaults if nothing saved
         return {
@@ -1164,7 +1397,7 @@
             sizes[tool] = size;
             localStorage.setItem('notedis_annotation_sizes', JSON.stringify(sizes));
         } catch (e) {
-            console.warn('Could not save annotation size to localStorage:', e);
+            debugLog('Could not save annotation size to localStorage:', e);
         }
     }
 
@@ -2191,7 +2424,7 @@
 
                     screenshotBase64 = dataUrl.split(',')[1]; // Remove data:image/png;base64, prefix
                 } catch (err) {
-                    console.warn('Screenshot processing failed:', err);
+                    debugLog('Screenshot processing failed:', err);
                 }
             }
 
@@ -2214,16 +2447,16 @@
                     uploadedFileName = uploadedFile.name;
                     uploadedFileType = uploadedFile.type;
                 } catch (err) {
-                    console.warn('File upload processing failed:', err);
+                    debugLog('File upload processing failed:', err);
                 }
             }
 
             // Prepare data with page context
             const data = {
                 site_key: config.siteKey,
-                title: formData.get('title'),
-                category: formData.get('category'),
-                priority: formData.get('priority'),
+                title: (formData.get('title') || '').trim() || null,
+                category: formData.get('category') || 'bug',
+                priority: formData.get('priority') || 'low',
                 message: formData.get('message'),
                 email: formData.get('email') || null,
                 url: pageContext ? pageContext.url : window.location.href,
@@ -2234,6 +2467,7 @@
                 browser_info: pageContext ? pageContext.browserInfo : null,
                 timestamp: pageContext ? pageContext.timestamp : new Date().toISOString(),
                 screenshot_requested: !!screenshotData,
+                capture_method: screenshotData ? captureMethod : (uploadedFile ? 'upload' : null),
                 screenshot_base64: screenshotBase64,
                 uploaded_file_base64: uploadedFileBase64,
                 uploaded_file_name: uploadedFileName,
@@ -2254,6 +2488,10 @@
                 loadingEl.style.display = 'none';
                 successEl.style.display = 'block';
 
+                if (data.email) {
+                    rememberEmail(data.email);
+                }
+
                 // Show success toast
                 showToast('Thank you! Your feedback has been submitted successfully.', 'success');
 
@@ -2266,7 +2504,7 @@
                 let errorData;
                 try {
                     errorData = await response.json();
-                    console.log('Error response data:', errorData);
+                    debugLog('Error response data:', errorData);
                 } catch (parseError) {
                     console.error('Failed to parse error response:', parseError);
                     throw new Error('Failed to submit feedback. Please try again later.');
@@ -2274,7 +2512,7 @@
 
                 // Handle structured error responses
                 if (errorData.error_type === 'trial_expired' || errorData.error_type === 'limit_exceeded') {
-                    console.log('Showing expired trial error UI');
+                    debugLog('Showing expired trial error UI');
                     loadingEl.style.display = 'none';
 
                     // Create special expired trial error message
@@ -2302,6 +2540,70 @@
         }
     }
 
+    // Which optional fields this site shows under "Add details". The site's own
+    // settings arrive with the status check and replace these defaults.
+    let siteFields = { title: true, category: true, priority: true };
+
+    // How "Capture this page" works on this site: 'screen' asks the browser to
+    // share the screen, 'page' draws the page without a prompt (and on phones).
+    let siteCapture = 'screen';
+
+    const rememberedEmailKey = 'notedis_email';
+
+    function getRememberedEmail() {
+        try {
+            return window.localStorage.getItem(rememberedEmailKey) || '';
+        } catch (error) {
+            return '';
+        }
+    }
+
+    function rememberEmail(email) {
+        try {
+            window.localStorage.setItem(rememberedEmailKey, email);
+        } catch (error) {
+            // Storage can be blocked (private windows, strict settings). The
+            // visitor is simply asked for their email again next time.
+        }
+    }
+
+    // A returning visitor is not asked for their email again: the field is filled
+    // in and replaced by a short line they can change.
+    function applyRememberedEmail(overlay) {
+        const email = getRememberedEmail();
+        const field = overlay.querySelector('#notedis-email-field');
+        const remembered = overlay.querySelector('#notedis-email-remembered');
+
+        if (!email || !field || !remembered) {
+            return;
+        }
+
+        field.querySelector('input[name="email"]').value = email;
+        field.style.display = 'none';
+        remembered.style.display = 'block';
+        overlay.querySelector('#notedis-email-remembered-address').textContent = email;
+
+        overlay.querySelector('#notedis-change-email').addEventListener('click', () => {
+            remembered.style.display = 'none';
+            field.style.display = 'block';
+            field.querySelector('input[name="email"]').focus();
+        });
+    }
+
+    // A field that fails validation inside the closed "Add details" section cannot
+    // be focused by the browser, so open the section before the message shows.
+    function revealInvalidDetails(overlay) {
+        const details = overlay.querySelector('#notedis-more-details');
+
+        if (!details) {
+            return;
+        }
+
+        details.addEventListener('invalid', () => {
+            details.open = true;
+        }, true);
+    }
+
     // Check if site is active before initializing
     async function checkSiteStatus() {
         try {
@@ -2314,6 +2616,15 @@
 
             if (response.ok) {
                 const data = await response.json();
+
+                if (data.fields) {
+                    siteFields = { ...siteFields, ...data.fields };
+                }
+
+                if (data.capture === 'page') {
+                    siteCapture = 'page';
+                }
+
                 return data.active === true;
             }
 
@@ -2332,7 +2643,7 @@
         const isActive = await checkSiteStatus();
 
         if (!isActive) {
-            console.log('Notedis: Widget disabled - site is inactive');
+            debugLog('Widget disabled - site is inactive');
             return;
         }
 

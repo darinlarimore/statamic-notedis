@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-03
+
+### Fixed
+- The CDN widget source pointed at `cdn.notedis.com`, which does not exist, so
+  choosing it loaded nothing. It now loads `https://notedis.com/js/widget.js`.
+
+### Changed
+- Bundled `widget.js` updated to the current Notedis widget (shorter restyled
+  form, readable fields on dark sites, quiet console unless `debug` is on,
+  optional page capture without the screen-share prompt).
+- The local widget URL carries a content hash, so browsers and CDNs pick up the
+  new file after an update.
+
 ## [1.4.0] - 2026-09-22
 
 ### Fixed

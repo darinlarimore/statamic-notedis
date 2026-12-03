@@ -116,9 +116,7 @@ HTML;
      */
     protected function scriptSource(): string
     {
-        return SettingsController::getSettingValue('widget_source', 'local') === 'cdn'
-            ? 'https://cdn.notedis.com/widget.js'
-            : asset('vendor/notedis/js/widget.js');
+        return SettingsController::widgetScriptUrl(SettingsController::getSettingValue('widget_source', 'local'));
     }
 
     protected function isStaticallyCached(): bool

@@ -95,12 +95,7 @@ class InjectNotedisWidget
         $configJson = json_encode($config);
         $widgetSource = SettingsController::getSettingValue('widget_source', 'local');
 
-        if ($widgetSource === 'cdn') {
-            $scriptSrc = 'https://cdn.notedis.com/widget.js';
-        } else {
-            // Use local bundled version
-            $scriptSrc = asset('vendor/notedis/js/widget.js');
-        }
+        $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);
 
         return <<<HTML
 
