@@ -71,14 +71,11 @@ class NotedisFieldtype extends Fieldtype
             return '<!-- Notedis: Site key not configured -->';
         }
 
-        $config = [
+        $configJson = json_encode(SettingsController::widgetConfig([
             'siteKey' => $siteKey,
-            'apiUrl' => SettingsController::getSettingValue('api_endpoint', 'https://notedis.com'),
             'position' => $position,
             'color' => $color,
-        ];
-
-        $configJson = json_encode($config);
+        ]));
         $widgetSource = SettingsController::getSettingValue('widget_source', 'local');
 
         $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);

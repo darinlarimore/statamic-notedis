@@ -103,6 +103,36 @@ class SettingsController extends CpController
     }
 
     /**
+     * The widget's window.notedisConfig, built in one place so every injection
+     * path (auto-inject middleware, the Antlers tags, the CP, the fieldtype)
+     * emits the same config. When the widget is served from this site
+     * (widget_source = local), it carries assetBaseUrl so the widget loads its
+     * languages, pinned-comment mode and bundled libraries from here too, and
+     * never reaches a third-party CDN. Overrides let a tag accept its own
+     * api_url / position / color / source parameters.
+     *
+     * @param  array<string, mixed>  $overrides
+     * @return array<string, mixed>
+     */
+    public static function widgetConfig(array $overrides = []): array
+    {
+        $source = $overrides['source'] ?? self::getSettingValue('widget_source', 'local');
+
+        $config = [
+            'siteKey' => $overrides['siteKey'] ?? self::getSettingValue('site_key'),
+            'apiUrl' => $overrides['apiUrl'] ?? self::getSettingValue('api_endpoint', 'https://notedis.com'),
+            'position' => $overrides['position'] ?? self::getSettingValue('widget_position', 'bottom-right'),
+            'color' => $overrides['color'] ?? self::getSettingValue('widget_color', '#3B82F6'),
+        ];
+
+        if ($assetBaseUrl = self::assetBaseUrl($source)) {
+            $config['assetBaseUrl'] = $assetBaseUrl;
+        }
+
+        return $config;
+    }
+
+    /**
      * The local copy carries a content hash so an addon update is not masked
      * by a browser or CDN still holding the previous widget.
      */
@@ -116,6 +146,18 @@ class SettingsController extends CpController
         $url = asset('vendor/notedis/js/widget.js');
 
         return is_file($published) ? $url.'?v='.substr(md5_file($published), 0, 12) : $url;
+    }
+
+    /**
+     * The directory the self-hosted widget resolves its companion files under
+     * (languages, pinned-comment mode, ua-parser and modern-screenshot). It is
+     * the parent of the published js/ folder, so the widget never reaches a
+     * third-party CDN. Null for the cdn source, which lets the widget fall back
+     * to notedis.com.
+     */
+    public static function assetBaseUrl(string $source): ?string
+    {
+        return $source === 'cdn' ? null : asset('vendor/notedis');
     }
 
     /**
