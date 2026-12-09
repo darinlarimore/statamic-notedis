@@ -2,6 +2,16 @@
 
 Add a floating feedback button to your Statamic site that lets visitors submit feedback, bug reports, and feature requests directly to your [Notedis.com](https://notedis.com) dashboard.
 
+<p align="center">
+  <img src="art/notedis-jot-hero.jpg" alt="Jot, the Notedis mascot, on a desk beside a laptop" width="420">
+</p>
+
+> AI can build a site in an afternoon. Someone still has to review it — Jot gives your clients and reviewers a point-and-send feedback button, with the page and browser already attached.
+
+<p align="center">
+  <img src="art/notedis-jot-review.jpg" alt="Jot watching two people review a site on a laptop" width="600">
+</p>
+
 ## Table of Contents
 
 - [Features](#features)

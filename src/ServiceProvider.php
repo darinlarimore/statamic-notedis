@@ -46,8 +46,13 @@ class ServiceProvider extends AddonServiceProvider
             __DIR__.'/../config/notedis.php' => config_path('notedis.php'),
         ], 'notedis-config');
 
+        // Publish the whole built widget from the daringdesigns/notedis-widget
+        // package: the script, pinned-comment mode, every language, and the
+        // bundled ua-parser and modern-screenshot. The widget's assetBaseUrl is
+        // pointed here, so a self-hosted site loads nothing from a third-party
+        // CDN.
         $this->publishes([
-            __DIR__.'/../resources/dist' => public_path('vendor/notedis'),
+            \Notedis\Widget\Widget::distPath() => public_path('vendor/notedis'),
         ], 'notedis-assets');
 
         // The widget script is served from public/vendor/notedis, which is

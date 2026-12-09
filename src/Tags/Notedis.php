@@ -37,14 +37,7 @@ class Notedis extends Tags
             return '<!-- Notedis: Logged in users only -->';
         }
 
-        $config = [
-            'siteKey' => $siteKey,
-            'apiUrl' => $this->params->get('api_url', SettingsController::getSettingValue('api_endpoint', 'https://notedis.com')),
-            'position' => $this->params->get('position', SettingsController::getSettingValue('widget_position', 'bottom-right')),
-            'color' => $this->params->get('color', SettingsController::getSettingValue('widget_color', '#3B82F6')),
-        ];
-
-        $configJson = json_encode($config);
+        $configJson = json_encode(SettingsController::widgetConfig($this->configOverrides($siteKey)));
         $widgetSource = $this->params->get('source', SettingsController::getSettingValue('widget_source', 'local'));
 
         $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);
@@ -55,6 +48,25 @@ class Notedis extends Tags
 </script>
 <script src="{$scriptSrc}"></script>
 HTML;
+    }
+
+    /**
+     * Collect the config values a tag may override through its parameters, so
+     * they can be passed to SettingsController::widgetConfig().
+     *
+     * @return array<string, mixed>
+     */
+    protected function configOverrides(string $siteKey): array
+    {
+        $overrides = ['siteKey' => $siteKey];
+
+        foreach (['api_url' => 'apiUrl', 'position' => 'position', 'color' => 'color', 'source' => 'source'] as $param => $key) {
+            if ($this->params->has($param)) {
+                $overrides[$key] = $this->params->get($param);
+            }
+        }
+
+        return $overrides;
     }
 
     /**
@@ -78,12 +90,7 @@ HTML;
             return '';
         }
 
-        $config = json_encode([
-            'siteKey' => $siteKey,
-            'apiUrl' => $this->params->get('api_url', SettingsController::getSettingValue('api_endpoint', 'https://notedis.com')),
-            'position' => $this->params->get('position', SettingsController::getSettingValue('widget_position', 'bottom-right')),
-            'color' => $this->params->get('color', SettingsController::getSettingValue('widget_color', '#3B82F6')),
-        ]);
+        $config = json_encode(SettingsController::widgetConfig($this->configOverrides($siteKey)));
 
         return '<span data-notedis-config=\''.htmlspecialchars($config, ENT_QUOTES).'\'></span>';
     }
@@ -102,14 +109,7 @@ HTML;
             return '';
         }
 
-        $config = [
-            'siteKey' => $siteKey,
-            'apiUrl' => $this->params->get('api_url', SettingsController::getSettingValue('api_endpoint', 'https://notedis.com')),
-            'position' => $this->params->get('position', SettingsController::getSettingValue('widget_position', 'bottom-right')),
-            'color' => $this->params->get('color', SettingsController::getSettingValue('widget_color', '#3B82F6')),
-        ];
-
-        $configJson = json_encode($config);
+        $configJson = json_encode(SettingsController::widgetConfig($this->configOverrides($siteKey)));
 
         return <<<HTML
 <script>

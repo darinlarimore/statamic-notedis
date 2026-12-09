@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The widget now comes from the `daringdesigns/notedis-widget` Composer package
+  instead of a copy bundled in this addon. Publishing (`notedis-assets`) copies
+  the whole built widget — the script, pinned-comment mode, every language, and
+  the bundled ua-parser and modern-screenshot — to `public/vendor/notedis`.
+- In `local` mode the injected config sets `assetBaseUrl` to the published
+  directory, so the widget loads its companion files from your own site and
+  never reaches a third-party CDN. `cdn` mode is unchanged.
+- The `window.notedisConfig` object is now built in one place
+  (`SettingsController::widgetConfig()`) and shared by every injection path
+  (auto-inject, the tags, the fieldtype), so they stay consistent.
+
 ## [1.5.0] - 2026-12-03
 
 ### Fixed

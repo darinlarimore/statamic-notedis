@@ -85,14 +85,7 @@ class InjectNotedisWidget
 
     protected function getWidgetScript(): string
     {
-        $config = [
-            'siteKey' => SettingsController::getSettingValue('site_key'),
-            'apiUrl' => SettingsController::getSettingValue('api_endpoint', 'https://notedis.com'),
-            'position' => SettingsController::getSettingValue('widget_position', 'bottom-right'),
-            'color' => SettingsController::getSettingValue('widget_color', '#3B82F6'),
-        ];
-
-        $configJson = json_encode($config);
+        $configJson = json_encode(SettingsController::widgetConfig());
         $widgetSource = SettingsController::getSettingValue('widget_source', 'local');
 
         $scriptSrc = SettingsController::widgetScriptUrl($widgetSource);
